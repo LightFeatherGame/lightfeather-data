@@ -1604,30 +1604,50 @@ bool DataStore::ReloadIfChanged(const std::string& path) {
 // ------------------------------------------------------------
 // Async save
 // ------------------------------------------------------------
-void DataStore::EnqueueSave(const std::string& path, std::vector<uint8_t> bytes, bool atomic) {
+void DataStore::EnqueueSave(const std::string& path, std::function<std::vector<uint8_t>()> makeBytes, bool atomic) {
     {
         std::lock_guard<std::mutex> lock(m_asyncMutex);
         if (!m_asyncThread.joinable()) {
             m_asyncStop = false;
             m_asyncThread = std::thread(&DataStore::WorkerLoop, this);
         }
-        m_asyncQueue.push_back({ path, std::move(bytes), atomic });
+        // Coalesce: keep only the latest pending job for the same path.
+        bool replaced = false;
+        for (auto& job : m_asyncQueue) {
+            if (job.path == path) {
+                job.makeBytes = std::move(makeBytes);
+                job.atomic = atomic;
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) {
+            SaveJob job;
+            job.path = path;
+            job.makeBytes = std::move(makeBytes);
+            job.atomic = atomic;
+            m_asyncQueue.push_back(std::move(job));
+        }
     }
     m_asyncCv.notify_one();
 }
 
 void DataStore::SaveBinaryAsync(const std::string& path, bool atomic, bool compress) {
-    EnqueueSave(path, MakeBinarySnapshot(compress), atomic);
+    EnqueueSave(path, [this, compress]() { return MakeBinarySnapshot(compress); }, atomic);
 }
 
 void DataStore::SaveTextAsync(const std::string& path, bool atomic) {
-    const std::string text = SerializeText();
-    EnqueueSave(path, std::vector<uint8_t>(text.begin(), text.end()), atomic);
+    EnqueueSave(path, [this]() {
+        const std::string text = SerializeText();
+        return std::vector<uint8_t>(text.begin(), text.end());
+    }, atomic);
 }
 
 void DataStore::SaveJsonAsync(const std::string& path, bool pretty, bool atomic) {
-    const std::string text = ToJson(pretty);
-    EnqueueSave(path, std::vector<uint8_t>(text.begin(), text.end()), atomic);
+    EnqueueSave(path, [this, pretty]() {
+        const std::string text = ToJson(pretty);
+        return std::vector<uint8_t>(text.begin(), text.end());
+    }, atomic);
 }
 
 void DataStore::FlushAsync() {
@@ -1649,7 +1669,13 @@ void DataStore::WorkerLoop() {
             m_asyncQueue.erase(m_asyncQueue.begin());
             m_asyncBusy = true;
         }
-        WriteBytesToFile(job.path, job.bytes, job.atomic);
+        std::vector<uint8_t> bytes;
+        if (job.makeBytes) {
+            bytes = job.makeBytes();
+        } else {
+            bytes = std::move(job.bytes);
+        }
+        WriteBytesToFile(job.path, bytes, job.atomic);
         {
             std::lock_guard<std::mutex> lock(m_asyncMutex);
             m_asyncBusy = false;

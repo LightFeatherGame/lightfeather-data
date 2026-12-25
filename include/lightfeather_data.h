@@ -234,7 +234,7 @@ private:
     void ReplaceFrom(size_t entryCount, const Entry* entries,
                      const uint8_t* arena, size_t arenaSize);
     std::vector<uint8_t> MakeBinarySnapshot(bool compress) const;
-    void EnqueueSave(const std::string& path, std::vector<uint8_t> bytes, bool atomic);
+    void EnqueueSave(const std::string& path, std::function<std::vector<uint8_t>()> makeBytes, bool atomic);
     void WorkerLoop();
 
     mutable std::shared_mutex m_mutex;
@@ -254,6 +254,7 @@ private:
     struct SaveJob {
         std::string path;
         std::vector<uint8_t> bytes;
+        std::function<std::vector<uint8_t>()> makeBytes;
         bool atomic = true;
     };
     mutable std::mutex m_watchMutex;
