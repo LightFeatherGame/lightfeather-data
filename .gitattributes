@@ -1,0 +1,15 @@
+# Normalize text files to LF in the repository, check out with native line endings.
+* text=auto
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.ico binary
+*.dll binary
+*.lib binary
+*.exe binary
+*.obj binary
+*.pdb binary
+*.ilk binary
+*.dat binary
+*.bin binary

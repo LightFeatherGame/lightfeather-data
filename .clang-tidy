@@ -1,0 +1,13 @@
+Checks: >
+  -clang-analyzer-*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-implicit-widening-of-multiplication-result,
+  performance-*,
+  -performance-no-int-to-ptr,
+  readability-braces-around-statements,
+  readability-redundant-control-flow,
+  readability-redundant-member-init
+WarningsAsErrors: ''
+HeaderFilterRegex: '.*'
+FormatStyle: file

@@ -1,0 +1,6 @@
+build/
+*.dat
+*.ini
+*.tmp
+lightfeather_data_*.cfg
+lightfeather_data_*.json
