@@ -28,7 +28,7 @@
 // ------------------------------------------------------------
 namespace lightfeather {
 
-inline constexpr const char* kDataVersion = "1.0.0";
+inline constexpr const char* kDataVersion = "1.1.0";
 
 enum class DataType : uint8_t {
     Null = 0,
@@ -116,8 +116,13 @@ public:
     void Compact();
 
     size_t Size() const;       // own entries
+    bool Empty() const { return Size() == 0; }
     size_t ArenaBytes() const; // current arena capacity
     size_t LiveBytes() const;  // bytes used by live entries
+    void Reserve(size_t entries);
+    size_t ErasePrefix(const char* prefix);
+    bool Rename(const char* oldKey, const char* newKey);
+    bool SetView(const char* key, const DataView& view);
     bool IsDirty() const;
     void MarkClean();
     uint32_t Checksum() const; // CRC32C over live entries in canonical order

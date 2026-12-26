@@ -977,6 +977,120 @@ size_t DataStore::LiveBytes() const {
     }
     return sum;
 }
+
+void DataStore::Reserve(size_t entries) {
+    std::unique_lock<std::shared_mutex> lock(m_mutex);
+    const size_t want = (std::max)(entries * kGrowthFactor, kMinTableCapacity);
+    if (want > m_table.size()) Rehash(want);
+}
+
+size_t DataStore::ErasePrefix(const char* prefix) {
+    if (!prefix) return 0;
+    const size_t prefixLen = std::strlen(prefix);
+    std::unique_lock<std::shared_mutex> lock(m_mutex);
+    std::vector<std::string> keys;
+    keys.reserve(m_liveCount);
+    for (const auto& e : m_entries) {
+        if (e.type == (uint8_t)DataType::Null) continue;
+        if (e.keyLength < prefixLen) continue;
+        const char* k = (const char*)m_arena.data() + e.keyOffset;
+        if (std::memcmp(k, prefix, prefixLen) == 0) keys.emplace_back(k, e.keyLength);
+    }
+    size_t removed = 0;
+    for (const auto& key : keys) {
+        bool found = false;
+        const size_t slot = Probe(key.c_str(), key.size(), found);
+        if (!found) continue;
+        m_entries[(size_t)m_table[slot]].type = (uint8_t)DataType::Null;
+        m_table[slot] = kTombstoneSlot;
+        --m_liveCount;
+        ++m_tombstones;
+        ++removed;
+    }
+    if (removed) m_dirty = true;
+    return removed;
+}
+
+bool DataStore::Rename(const char* oldKey, const char* newKey) {
+    if (!oldKey || !newKey) return false;
+    std::unique_lock<std::shared_mutex> lock(m_mutex);
+    const size_t oldLen = std::strlen(oldKey);
+    if (std::strcmp(oldKey, newKey) == 0) {
+        bool foundSame = false;
+        Probe(oldKey, oldLen, foundSame);
+        return foundSame;
+    }
+    bool found = false;
+    const size_t oldSlot = Probe(oldKey, oldLen, found);
+    if (!found) return false;
+    const Entry& old = m_entries[(size_t)m_table[oldSlot]];
+    const DataType type = (DataType)old.type;
+    const uint32_t valueSize = old.valueSize;
+    std::vector<uint8_t> value(m_arena.data() + old.valueOffset,
+                               m_arena.data() + old.valueOffset + valueSize);
+    // Erase old
+    m_entries[(size_t)m_table[oldSlot]].type = (uint8_t)DataType::Null;
+    m_table[oldSlot] = kTombstoneSlot;
+    --m_liveCount;
+    ++m_tombstones;
+    // Insert new (reuses SetRaw logic inline)
+    const size_t keyLen = std::strlen(newKey);
+    if (keyLen == 0 || keyLen > kMaxKeyLength) { m_dirty = true; return false; }
+    bool foundNew = false;
+    size_t slot = Probe(newKey, keyLen, foundNew);
+    if (foundNew) {
+        Entry& e = m_entries[(size_t)m_table[slot]];
+        const size_t off = AppendArena(value.data(), value.size());
+        e.valueOffset = (uint32_t)off;
+        e.valueSize = valueSize;
+        e.type = (uint8_t)type;
+    } else {
+        if ((m_liveCount + m_tombstones + 1) * kLoadFactorDenominator >= m_table.size() * kLoadFactorNumerator) {
+            Rehash((m_liveCount + 1) * kGrowthFactor);
+            slot = Probe(newKey, keyLen, foundNew);
+        }
+        const size_t keyOff = AppendArena(newKey, keyLen);
+        const size_t valOff = AppendArena(value.data(), value.size());
+        Entry e;
+        e.keyOffset = (uint32_t)keyOff;
+        e.keyLength = (uint16_t)keyLen;
+        e.valueOffset = (uint32_t)valOff;
+        e.valueSize = valueSize;
+        e.type = (uint8_t)type;
+        const int32_t oldSlot2 = m_table[slot];
+        m_entries.push_back(e);
+        m_table[slot] = (int32_t)(m_entries.size() - 1);
+        if (oldSlot2 == kTombstoneSlot) --m_tombstones;
+        ++m_liveCount;
+    }
+    m_dirty = true;
+    return true;
+}
+
+bool DataStore::SetView(const char* key, const DataView& view) {
+    if (!key) return false;
+    const size_t keyLen = std::strlen(key);
+    if (view.type == DataType::Null) return SetRaw(key, keyLen, DataType::Null, nullptr, 0);
+    if (view.type == DataType::String) {
+        // DataView.size excludes NUL; SetRaw for string expects payload including NUL.
+        std::string s(static_cast<const char*>(view.data), view.size);
+        return Set(key, s);
+    }
+    if (view.type == DataType::Blob) {
+        return Set(key, view.data, view.size);
+    }
+    // fixed-size numeric/bool
+    size_t sz = view.size;
+    if (sz == 0) {
+        switch (view.type) {
+        case DataType::Bool: sz = 1; break;
+        case DataType::Int32: case DataType::UInt32: case DataType::Float: sz = 4; break;
+        case DataType::Int64: case DataType::UInt64: case DataType::Double: sz = 8; break;
+        default: break;
+        }
+    }
+    return SetRaw(key, keyLen, view.type, view.data, sz);
+}
 bool DataStore::IsDirty() const {
     std::shared_lock<std::shared_mutex> lock(m_mutex);
     return m_dirty;

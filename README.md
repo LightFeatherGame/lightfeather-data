@@ -1,5 +1,5 @@
 # LightFeather Data
-> **Версия 1.0.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-data/releases)
+> **Версия 1.1.0** · [CHANGELOG](CHANGELOG.md) · [Лицензия MIT](LICENSE) · [Релизы](https://github.com/LightFeatherGame/lightfeather-data/releases)
 
 [![Build](https://github.com/LightFeatherGame/lightfeather-data/actions/workflows/build.yml/badge.svg)](https://github.com/LightFeatherGame/lightfeather-data/actions/workflows/build.yml)
 
